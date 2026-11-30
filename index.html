@@ -2294,8 +2294,8 @@
           Share what works in your routine, or say how Hair Coach's suggestions worked for you.
         </p>
         <p class="note">
-          For now, posts are shared with testers: sign in with Google in the box below to see and share
-          them. Posts under "On this device" stay on this device only.
+          Posts are shared with everyone: sign in with Google in the box below to see and share them.
+          A moderator checks each one first. Posts under "On this device" stay on this device only.
         </p>
         <div id="community-guidelines" class="community-guidelines">
           <h4>Community guidelines</h4>
@@ -4970,7 +4970,7 @@
         showScreen("community");
       }
 
-      // ---------- Shared community (online, testers only for now) ----------
+      // ---------- Shared community (online, open to everyone who signs in with Google) ----------
       // The publishable key is meant to be public, like the rest of the page. What each person can
       // read or write is decided by the database's own rules (supabase/schema.sql), not by this page.
       // The secret key never goes here.
@@ -4999,6 +4999,8 @@
           const { data } = await sharedClient().auth.getSession();
           return data.session?.user || null;
         },
+        // The database's is_tester() now lets every signed-in account in (step 4); it keeps its
+        // name because every rule uses it, so it's the one switch for narrowing access again.
         async isTester() {
           const { data, error } = await sharedClient().rpc("is_tester");
           if (error) throw error;
@@ -5064,7 +5066,7 @@
           if (error) throw error;
           return path;
         },
-        // Downloads with the tester's sign-in, so photos never have a public web address.
+        // Downloads with the person's sign-in, so photos never have a public web address.
         async loadPhoto(path) {
           const { data, error } = await sharedClient().storage.from(SHARED_PHOTO_BUCKET).download(path);
           if (error) return null;
@@ -5158,7 +5160,7 @@
           sendButton.disabled = true;
           try {
             await sharedStore.report(kind, entry.id, reason, form.querySelector("textarea").value.trim());
-            sharedNotice = "✓ Thanks for reporting. It's hidden for now, and a moderator will review it.";
+            sharedNotice = "✓ Thanks for reporting. A moderator will review it.";
             await renderSharedCommunity();
           } catch (error) {
             sendButton.disabled = false;
@@ -5234,7 +5236,7 @@
           <textarea id="shared-message-${form.dataset.formId}" name="shared-message" maxlength="500" rows="3"></textarea>
           <div class="shared-media-slot"></div>
           <p class="hint" role="status"></p>
-          <button type="submit" class="primary">${withKind ? "Share with testers" : "Reply"}</button>`;
+          <button type="submit" class="primary">${withKind ? "Share" : "Reply"}</button>`;
       }
 
       let nextSharedFormId = 0;
@@ -5305,12 +5307,25 @@
         return item;
       }
 
+      // It takes this many open reports to hide something (set in supabase/schema.sql, hide_if_reported).
+      const REPORTS_TO_HIDE = 3;
+
+      function openReports(entry) {
+        // Reports from an earlier review (resolved) stay on record but don't count again.
+        return (entry.reports || []).filter((report) => !report.resolved);
+      }
+
+      // Moderators review new and hidden entries, plus visible ones that someone has reported.
+      function needsModerator(entry) {
+        return isWaitingForReview(entry) || openReports(entry).length > 0;
+      }
+
       // Everything waiting for review, oldest first, each reply shown under the post it answers.
       function reviewQueue(posts) {
         const waiting = [];
         for (const post of posts) {
-          if (isWaitingForReview(post)) waiting.push({ kind: "post", entry: post });
-          for (const reply of post.replies) if (isWaitingForReview(reply)) waiting.push({ kind: "reply", entry: reply, post });
+          if (needsModerator(post)) waiting.push({ kind: "post", entry: post });
+          for (const reply of post.replies) if (needsModerator(reply)) waiting.push({ kind: "reply", entry: reply, post });
         }
         return waiting.sort((a, b) => a.entry.created_at.localeCompare(b.entry.created_at));
       }
@@ -5330,17 +5345,21 @@
           if (media) item.append(media);
           item.append(postedBy(sharedEntryForDisplay(entry)));
         }
-        const reported = entry.status === "reported";
+        const reports = openReports(entry);
+        const reported = entry.status === "reported" || reports.length > 0;
         if (reported) {
           const reportList = document.createElement("ul");
           reportList.className = "report-list";
           reportList.append(
-            // Reports from an earlier review (resolved) stay on record but aren't shown again.
-            ...(entry.reports || []).filter((report) => !report.resolved).map((report) =>
+            ...reports.map((report) =>
               textElement("li", `⚑ ${REPORT_REASONS[report.reason] || "Reported"}${report.note ? `: “${report.note}”` : ""}`),
             ),
           );
-          item.prepend(textElement("p", "Reported by a tester", "tag report-tag"), reportList);
+          const tag =
+            entry.status === "reported"
+              ? "Reported, hidden from others"
+              : `Reported ${reports.length} of ${REPORTS_TO_HIDE} times, still visible to everyone`;
+          item.prepend(textElement("p", tag, "tag report-tag"), reportList);
         }
         const status = textElement("p", "", "hint");
         status.setAttribute("role", "status");
@@ -5537,11 +5556,11 @@
 
       async function renderSharedCommunity() {
         const section = document.getElementById("shared-community");
-        const heading = textElement("h3", "🌐 Shared with testers");
+        const heading = textElement("h3", "🌐 Shared community");
         if (!sharedStore.isAvailable()) {
           section.replaceChildren(
             heading,
-            textElement("p", "Sharing posts with other testers works on the online Hair Coach, not when it's opened as a file.", "hint"),
+            textElement("p", "Sharing posts with everyone works on the online Hair Coach, not when it's opened as a file.", "hint"),
           );
           return;
         }
@@ -5556,7 +5575,7 @@
           if (!user) {
             section.replaceChildren(
               heading,
-              textElement("p", "Testers can sign in to share posts and replies with other testers on any device. Only your nickname is shown, never your name or email.", "hint"),
+              textElement("p", "Sign in with Google to read and share posts and replies with everyone, on any device. Only your nickname is shown, never your name or email.", "hint"),
               sharedButton("Continue with Google", "primary", async () => {
                 try {
                   sessionStorage.setItem(RETURN_TO_COMMUNITY_KEY, "true");
@@ -5571,7 +5590,7 @@
           if (!(await sharedStore.isTester())) {
             section.replaceChildren(
               heading,
-              textElement("p", "You're signed in, but this account isn't on the tester list yet, so shared posts are hidden for now.", "hint"),
+              textElement("p", "You're signed in, but this account can't use the shared community right now.", "hint"),
               signOutButton(),
             );
             return;
@@ -5603,8 +5622,8 @@
               const status = document.querySelector("#shared-post-form [role='status']");
               if (status) {
                 status.textContent = isWaitingForReview(saved)
-                  ? "✓ Sent for review. A moderator will check it before other testers can see it."
-                  : "✓ Shared with testers.";
+                  ? "✓ Sent for review. A moderator will check it before others can see it."
+                  : "✓ Shared with everyone.";
               }
             },
           });
@@ -5617,9 +5636,9 @@
           list.replaceChildren(
             ...(feedPosts.length
               ? feedPosts.map((post) => sharedPostElement(post, user, moderator))
-              : [textElement("p", "No shared posts yet. Be the first tester to share one!", "hint")]),
+              : [textElement("p", "No shared posts yet. Be the first to share one!", "hint")]),
           );
-          const reviewNote = textElement("p", "New posts and replies are checked by a moderator before other testers see them.", "hint");
+          const reviewNote = textElement("p", "New posts and replies are checked by a moderator before others see them.", "hint");
           const top = [heading];
           if (sharedNotice) {
             const notice = textElement("p", sharedNotice, "hint shared-notice");
