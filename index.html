@@ -5085,8 +5085,82 @@
             renderCommunityPosts();
           }),
         );
-        card.append(actions, thread);
+        card.append(actions);
+        // People's own posts (not the examples) can be shared with everyone, once.
+        if (post.sharedAt) {
+          card.append(textElement("p", "🌐 Shared with everyone (a copy went to the shared community)", "hint shared-label"));
+        } else if (!post.isExample) {
+          const status = textElement("p", "", "hint share-status");
+          status.setAttribute("role", "status");
+          const shareButton = sharedButton("🌐 Share with everyone", "secondary share-button", () => shareDevicePost(post, shareButton, status));
+          actions.append(shareButton);
+          card.append(status);
+        }
+        card.append(thread);
         return card;
+      }
+
+      // Sends a copy of a post saved on this device to the shared community, where it waits for review
+      // like any new post. The device copy stays as it was, plus a mark that it's been shared.
+      async function shareDevicePost(post, button, status) {
+        status.classList.remove("error");
+        if (!sharedStore.isAvailable()) {
+          showFormProblem(status, "Sharing with everyone works on the online Hair Coach, not when it's opened as a file.");
+          return;
+        }
+        button.disabled = true;
+        status.textContent = "Sharing…";
+        let photoPath = null;
+        try {
+          if (!(await sharedStore.currentUser())) {
+            showFormProblem(status, "Sign in with Google in the Shared community box above first, then tap Share again.");
+            document.getElementById("shared-community").scrollIntoView({ behavior: "smooth", block: "start" });
+            button.disabled = false;
+            return;
+          }
+          const file = post.mediaId ? await loadMediaFile(post.mediaId).catch(() => null) : null;
+          const videoStayed = Boolean(file) && post.mediaType === "video";
+          if (file && post.mediaType === "image") photoPath = await sharedStore.uploadPhoto(await shrinkPhoto(file));
+          const saved = await sharedStore.addPost({
+            kind: post.kind,
+            pattern: post.pattern,
+            nickname: (post.name || "").slice(0, 30),
+            message: post.message.slice(0, 500),
+            ...(post.link
+              ? {
+                  link: post.link,
+                  link_title: post.linkTitle ? post.linkTitle.slice(0, 150) : null,
+                  link_author: post.linkAuthor ? post.linkAuthor.slice(0, 80) : null,
+                  link_site: post.linkSite ? post.linkSite.slice(0, 80) : null,
+                }
+              : {}),
+            ...(photoPath ? { photo_path: photoPath } : {}),
+          });
+          markDevicePostShared(post);
+          sharedNotice = [
+            isWaitingForReview(saved) ? "✓ Your post was sent for review. A moderator will check it before others can see it." : "✓ Your post is shared with everyone.",
+            videoStayed ? "Its video stayed on your device, because shared posts take photos only." : "",
+          ].join(" ").trim();
+          renderCommunityPosts();
+          await renderSharedCommunity();
+        } catch {
+          // Don't leave a photo behind for a post that wasn't shared.
+          if (photoPath) sharedStore.deletePhotos([photoPath]).catch(() => {});
+          button.disabled = false;
+          showFormProblem(status, "That didn't share. Check your connection and try again.");
+        }
+      }
+
+      // Adds a shared mark to the saved post, so it isn't shared twice (nothing else changes).
+      function markDevicePostShared(post) {
+        try {
+          const posts = loadCommunityPosts().map((saved) =>
+            postId(saved) === postId(post) ? { ...saved, sharedAt: new Date().toISOString() } : saved,
+          );
+          localStorage.setItem(COMMUNITY_POSTS_KEY, JSON.stringify(posts));
+        } catch {
+          // Storage blocked: the post was still shared; it just can't remember that here.
+        }
       }
 
       function renderCommunityPosts() {
