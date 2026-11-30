@@ -1691,6 +1691,20 @@
         color: var(--muted);
       }
 
+      /* Results: each product type worth adding, with its reason and specific products. */
+      .product-picks > li {
+        margin-bottom: 14px;
+      }
+
+      .pick-reason {
+        margin: 2px 0 4px;
+      }
+
+      .pick-products {
+        margin: 0;
+        padding-left: 18px;
+      }
+
       /* Booking is the main thing to do with a salon, so its button is filled in and comes first. */
       .action-pill.book-pill {
         background: var(--accent);
@@ -2188,7 +2202,15 @@
             <h4>Worth adding</h4>
             <details>
               <summary id="result-products-add-show"></summary>
-              <ul id="result-products-add"></ul>
+              <ul id="result-products-add" class="product-picks"></ul>
+            </details>
+          </div>
+          <div id="result-concern-pick" class="guide-category" hidden>
+            <span data-icon="bulb"></span>
+            <h4>For your main concern</h4>
+            <details>
+              <summary>Show the pick</summary>
+              <div id="result-concern-pick-body"></div>
             </details>
           </div>
           <div class="guide-category">
@@ -3491,17 +3513,81 @@
         return { heading: "Your quick wash-day routine", steps: group.quickRoutine, reason, fullSteps: group.routine };
       }
 
-      function productsFor(group, answers, porosityKey) {
+      function productsFor(group, groupKey, answers, porosityKey) {
         const recommended = new Set(group.products);
         if (answers.concern === "scalp") recommended.add("antiDandruff");
         if (answers.heat !== "never") recommended.add("heatProtectant");
         if (porosityKey === "high" || answers.concern === "dryness") recommended.add("oil");
         const current = new Set(answers.currentProducts);
         const label = (product) => optionLabel("currentProducts", product);
+        const toAdd = [...recommended].filter((product) => !current.has(product));
         return {
           have: [...recommended].filter((product) => current.has(product)).map(label),
-          add: [...recommended].filter((product) => !current.has(product)).map(label),
+          add: toAdd.map(label),
+          // Specific products for each type worth adding, and one for the main concern.
+          addPicks: toAdd.map((product) => ({ label: label(product), ...productPickFor(groupKey, product) })),
+          concernPick: concernPickFor(groupKey, answers.concern),
         };
+      }
+
+      // Which hair-guide category supplies the picks for each product type, by hair group.
+      const PICK_CATEGORIES = {
+        shampoo: { straight: "Shampoo & conditioner", wavy: "Shampoo & conditioner", curly: "Shampoo & conditioner", coily: "Shampoo" },
+        conditioner: { straight: "Shampoo & conditioner", wavy: "Shampoo & conditioner", curly: "Shampoo & conditioner", coily: "Deep conditioner" },
+        leaveIn: { straight: "Lightweight leave-in", wavy: "Lightweight leave-in", curly: "Leave-in conditioner", coily: "Leave-in conditioner" },
+        curlCream: { straight: "Lightweight leave-in", wavy: "Lightweight leave-in", curly: "Curl cream", coily: "Twisting cream or butter" },
+        gel: { straight: "Volume & texture spray", wavy: "Mousse or light gel", curly: "Gel", coily: "Gel" },
+        oil: { straight: "Lightweight oil", wavy: "Lightweight oil", curly: "Oil", coily: "Oil" },
+        antiDandruff: { straight: "Anti-dandruff shampoo", wavy: "Anti-dandruff shampoo", curly: "Anti-dandruff shampoo", coily: "Anti-dandruff shampoo" },
+        heatProtectant: { straight: "Heat protectant", wavy: "Heat protectant", curly: "Heat protectant", coily: "Heat protectant" },
+      };
+
+      // One pick for the concern that bothers someone most, with why it helps.
+      const CONCERN_PICKS = {
+        frizz: {
+          categories: { straight: "Smoothing serum", wavy: "Smoothing serum", curly: "Gel", coily: "Twisting cream or butter" },
+          reason: "Frizz bothers you most: this helps strands stay together and smooth, so frizz can't form.",
+        },
+        day2: {
+          categories: { straight: "Dry shampoo", wavy: "Mousse or light gel", curly: "Gel", coily: "Twisting cream or butter" },
+          reason: "Your style doesn't last: this gives it more hold, so it still looks good on day 2 or 3.",
+        },
+        dryness: {
+          categories: { straight: "Lightweight oil", wavy: "Lightweight leave-in", curly: "Leave-in conditioner", coily: "Deep conditioner" },
+          reason: "Dryness bothers you most: this adds moisture and helps your hair hold on to it.",
+        },
+        scalp: {
+          categories: { straight: "Anti-dandruff shampoo", wavy: "Anti-dandruff shampoo", curly: "Anti-dandruff shampoo", coily: "Anti-dandruff shampoo" },
+          reason: "Flakes or an itchy scalp bother you most: an anti-dandruff shampoo treats the scalp itself. See a doctor if it doesn't get better.",
+        },
+        breakage: {
+          categories: { straight: "Deep conditioner", wavy: "Deep conditioner", curly: "Deep conditioner", coily: "Deep conditioner" },
+          reason: "Breakage bothers you most: a strengthening mask once a week helps strands stop snapping.",
+        },
+      };
+
+      // Looks a category up in every hair guide, plus the picks used only on the results page.
+      function productGuideFor(category) {
+        const guides = [...Object.values(PRODUCT_GUIDES).flat(), ...EXTRA_PRODUCT_GUIDES, ...RESULT_ONLY_PICKS];
+        return guides.find((guide) => guide.category === category);
+      }
+
+      function productPick(category, reason) {
+        const guide = productGuideFor(category);
+        return {
+          category,
+          reason: reason || guide.why,
+          products: guide.products.slice(0, 2).map(([brand, name]) => ({ brand, name, website: BRAND_WEBSITES[brand] })),
+        };
+      }
+
+      function productPickFor(groupKey, productType) {
+        return productPick(PICK_CATEGORIES[productType][groupKey]);
+      }
+
+      function concernPickFor(groupKey, concern) {
+        const concernPick = CONCERN_PICKS[concern];
+        return concernPick ? productPick(concernPick.categories[groupKey], concernPick.reason) : null;
       }
 
       function followUpTips(answers) {
@@ -3539,7 +3625,7 @@
           washSuggestion: WASH_SUGGESTIONS[answers.scalpOil],
           washCurrent: optionLabel("washFrequency", answers.washFrequency),
           routine: routineFor(group, answers),
-          products: productsFor(group, answers, porosityKey),
+          products: productsFor(group, groupKey, answers, porosityKey),
           productTips: [...porosity.productTips, density.tip],
           tips: [...(subtype ? subtype.tips : []), ...CONCERN_TIPS[answers.concern], ...extraTips.filter(Boolean)],
         };
@@ -3579,6 +3665,7 @@
         "TRESemmé": "https://www.tresemme.com/",
         "American Crew": "https://www.americancrew.com/",
         "Hanz de Fuko": "https://www.hanzdefuko.com/",
+        Moroccanoil: "https://www.moroccanoil.com/",
       };
 
       const PRODUCT_GUIDES = {
@@ -3752,6 +3839,19 @@
           products: [
             ["CHI", "44 Iron Guard Thermal Protection Spray"],
             ["TRESemmé", "Thermal Creations Heat Tamer Spray"],
+          ],
+        },
+      ];
+
+      // Picks used only on the results page; the hair guide doesn't list a light oil for straight or
+      // wavy hair.
+      const RESULT_ONLY_PICKS = [
+        {
+          category: "Lightweight oil",
+          why: "A few drops on the ends smooth them and seal in moisture without weighing hair down.",
+          products: [
+            ["Moroccanoil", "Moroccanoil Treatment Light"],
+            ["OGX", "Renewing + Argan Oil of Morocco Penetrating Oil"],
           ],
         },
       ];
@@ -4298,8 +4398,17 @@
         fillList("result-products-have", profile.products.have);
         setShowLabel("result-products-have-show", profile.products.have.length, "product");
         document.getElementById("result-products-add-section").hidden = profile.products.add.length === 0;
-        fillList("result-products-add", profile.products.add);
+        document.getElementById("result-products-add").replaceChildren(
+          ...profile.products.addPicks.map((pick) => {
+            const item = document.createElement("li");
+            item.append(textElement("strong", pick.label), productPickElement(pick));
+            return item;
+          }),
+        );
         setShowLabel("result-products-add-show", profile.products.add.length, "product");
+        const concernPick = profile.products.concernPick;
+        document.getElementById("result-concern-pick").hidden = !concernPick;
+        document.getElementById("result-concern-pick-body").replaceChildren(...(concernPick ? [productPickElement(concernPick)] : []));
         fillList("result-product-tips", profile.productTips);
         setShowLabel("result-product-tips-show", profile.productTips.length, "tip");
         fillList("result-tips", profile.tips);
@@ -4370,6 +4479,25 @@
         if (/cream|butter|paste|clay|deep/.test(name)) return "jar";
         if (/gel|mousse|leave-in/.test(name)) return "tube";
         return "bottle";
+      }
+
+      // Why a product type is suggested, then specific products with their brands' websites.
+      function productPickElement(pick) {
+        const element = document.createElement("div");
+        const products = document.createElement("ul");
+        products.className = "pick-products";
+        for (const { brand, name, website } of pick.products) {
+          const product = document.createElement("li");
+          product.className = "product-pick";
+          product.append(
+            textElement("strong", brand),
+            ` ${name} · `,
+            externalLink(`${brand} website`, website, `Visit the official ${brand} website`),
+          );
+          products.append(product);
+        }
+        element.append(textElement("p", pick.reason, "hint pick-reason"), products);
+        return element;
       }
 
       // A card with a picture, the category and why it helps; the product picks wait behind "Show".
