@@ -1691,6 +1691,16 @@
         color: var(--muted);
       }
 
+      /* Booking is the main thing to do with a salon, so its button is filled in and comes first. */
+      .action-pill.book-pill {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+
+      .booking-tips {
+        margin-top: 20px;
+      }
+
       .scissors-loading svg {
         display: block;
         width: 44px;
@@ -2273,6 +2283,11 @@
         <p id="salon-status" class="hint" role="status"></p>
         <div id="salon-google-button" class="salon-google-button"></div>
         <div id="salon-results"></div>
+
+        <section id="salon-booking-tips" class="booking-tips" hidden>
+          <h3>📅 Tips for booking</h3>
+          <ul id="salon-booking-tip-list" class="question-cards"></ul>
+        </section>
 
         <details>
           <summary>Show what to ask a salon</summary>
@@ -5765,6 +5780,28 @@
         ],
       };
 
+      // Shown with the salon listings: what to say and ask when booking, for each hair group first.
+      const SALON_BOOKING_TIPS = {
+        straight: [
+          "Say you have straight hair and whether it's fine or thick, so they book enough time for the cut you want.",
+        ],
+        wavy: [
+          "Say you have wavy hair, and ask to book with a stylist who's experienced with waves.",
+        ],
+        curly: [
+          "Say you have curly hair, and ask to book with a stylist trained in curly cuts, such as a dry cut.",
+        ],
+        coily: [
+          "Say you have coily (Type 4) hair, and ask to book with a stylist experienced with coils and protective styles.",
+        ],
+        everyone: [
+          "Ask how long the appointment takes and the price, including any consultation fee.",
+          "Ask whether to arrive with hair washed, dry, or styled the way you usually wear it.",
+          "Bring a photo or two of what you'd like, and say what hasn't worked for you before.",
+          "Ask about their cancellation policy, in case your plans change.",
+        ],
+      };
+
       // A problem we can explain to the user, as opposed to an unexpected failure.
       class SalonSearchProblem extends Error {}
 
@@ -5839,6 +5876,8 @@
           address: salonAddress(tags),
           phone: callablePhone(tags.phone || tags["contact:phone"]),
           website: safeWebsiteUrl(tags.website || tags["contact:website"]),
+          // A few listings name a page just for booking appointments.
+          booking: safeWebsiteUrl(tags["website:booking"] || tags["booking:url"] || tags["reservation:url"] || tags.booking),
           hours: typeof tags.opening_hours === "string" ? tags.opening_hours.slice(0, 80) : null,
           position,
           miles: milesBetween(center, position),
@@ -5861,6 +5900,26 @@
         return link;
       }
 
+      // Every salon gets a Book button, using the best way its listing allows: a booking page, its
+      // website (where most salons take bookings), a phone call, or Google Maps, which often shows a
+      // booking button or contact details for salons the free listings know little about.
+      function bookingAction(salon, mapUrl) {
+        if (salon.booking) return primaryPill(externalLink("📅 Book online", salon.booking, `Book an appointment at ${salon.name}`));
+        if (salon.website) return primaryPill(externalLink("📅 Book on their website", salon.website, `Book on the website of ${salon.name}`));
+        if (salon.phone) {
+          const callLink = textElement("a", "📅 Call to book");
+          callLink.href = `tel:${salon.phone.dialable}`;
+          callLink.setAttribute("aria-label", `Call ${salon.name} to book`);
+          return primaryPill(callLink);
+        }
+        return primaryPill(externalLink("📅 Find how to book", mapUrl, `Find how to book ${salon.name} on Google Maps`));
+      }
+
+      function primaryPill(link) {
+        actionPill(link).classList.add("book-pill");
+        return link;
+      }
+
       function salonCardElement(salon) {
         const card = document.createElement("article");
         card.className = "salon-card";
@@ -5878,8 +5937,14 @@
         card.append(top);
         if (salon.hours) card.append(textElement("p", `🕒 ${salon.hours}`, "salon-hours"));
 
+        // Google Maps shows the salon's location; its map is more current than the free ones.
+        const place = salon.address ? `${salon.name}, ${salon.address}` : `${salon.name} ${salon.position.lat},${salon.position.lon}`;
+        const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+        const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}`;
+
         const actions = document.createElement("div");
         actions.className = "salon-actions";
+        actions.append(bookingAction(salon, mapUrl));
         if (salon.phone) {
           const callLink = textElement("a", `📞 Call ${salon.phone.display}`);
           callLink.href = `tel:${salon.phone.dialable}`;
@@ -5892,10 +5957,6 @@
             ? actionPill(externalLink("🌐 Website", salon.website, `Visit the website of ${salon.name}`))
             : textElement("span", "Website not listed", "action-missing"),
         );
-        // Google Maps shows the salon's location; its map is more current than the free ones.
-        const place = salon.address ? `${salon.name}, ${salon.address}` : `${salon.name} ${salon.position.lat},${salon.position.lon}`;
-        const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
-        const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}`;
         actions.append(
           actionPill(externalLink("🗺 View on Google Maps", mapUrl, `See ${salon.name} on Google Maps`)),
           actionPill(externalLink("🧭 Directions", directionsUrl, `Get directions to ${salon.name}`)),
@@ -5958,12 +6019,18 @@
             : `Found ${shown.length} salon${shown.length === 1 ? "" : "s"} near ${areaName}.`,
         );
         results.replaceChildren(...shown.map(salonCardElement));
+        document.getElementById("salon-booking-tips").hidden = false;
+      }
+
+      function hideBookingTips() {
+        document.getElementById("salon-booking-tips").hidden = true;
       }
 
       async function runSalonSearch(findCenter, firstMessage, areaName) {
         latestSalonSearch += 1;
         const thisSearch = latestSalonSearch;
         setSalonSearching(true);
+        hideBookingTips();
         const results = document.getElementById("salon-results");
         results.replaceChildren(...salonLoadingElements());
         setSalonStatus(firstMessage);
@@ -6036,6 +6103,8 @@
         const group = patternGroup(pattern);
         salonSearchTerm = group === "straight" ? "hair salon" : `${PATTERN_GROUPS[group].name.toLowerCase()} hair salon`;
         fillList("salon-questions", SALON_QUESTIONS[group]);
+        fillList("salon-booking-tip-list", [...SALON_BOOKING_TIPS[group], ...SALON_BOOKING_TIPS.everyone]);
+        hideBookingTips();
         latestSalonSearch += 1;
         setSalonSearching(false);
         setSalonStatus("");
