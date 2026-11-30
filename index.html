@@ -5901,17 +5901,12 @@
       }
 
       // Every salon gets a Book button, using the best way its listing allows: a booking page, its
-      // website (where most salons take bookings), a phone call, or Google Maps, which often shows a
-      // booking button or contact details for salons the free listings know little about.
+      // website (where most salons take bookings), or Google Maps, which often shows a booking button,
+      // hours and phone number. It's never a phone link: on a computer those open a confusing "Pick an
+      // app" pop-up (found by Zaara); the separate 📞 Call button is there for phones.
       function bookingAction(salon, mapUrl) {
         if (salon.booking) return primaryPill(externalLink("📅 Book online", salon.booking, `Book an appointment at ${salon.name}`));
         if (salon.website) return primaryPill(externalLink("📅 Book on their website", salon.website, `Book on the website of ${salon.name}`));
-        if (salon.phone) {
-          const callLink = textElement("a", "📅 Call to book");
-          callLink.href = `tel:${salon.phone.dialable}`;
-          callLink.setAttribute("aria-label", `Call ${salon.name} to book`);
-          return primaryPill(callLink);
-        }
         return primaryPill(externalLink("📅 Find how to book", mapUrl, `Find how to book ${salon.name} on Google Maps`));
       }
 
