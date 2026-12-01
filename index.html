@@ -5118,6 +5118,10 @@
             button.disabled = false;
             return;
           }
+          if (await showIfBlocked(status)) {
+            button.disabled = false;
+            return;
+          }
           const file = post.mediaId ? await loadMediaFile(post.mediaId).catch(() => null) : null;
           const videoStayed = Boolean(file) && post.mediaType === "video";
           if (file && post.mediaType === "image") photoPath = await sharedStore.uploadPhoto(await shrinkPhoto(file));
@@ -5231,6 +5235,17 @@
           if (error) throw error;
           return data === true;
         },
+        // Blocked accounts can read but not post, reply, report or upload (the database refuses).
+        async isBlocked() {
+          const { data, error } = await sharedClient().rpc("is_blocked");
+          if (error) throw error;
+          return data === true;
+        },
+        // Only moderators can block. 23505 means the account was already blocked, which is fine.
+        async blockAccount(userId) {
+          const { error } = await sharedClient().from("blocked_accounts").insert({ user_id: userId });
+          if (error && error.code !== "23505") throw error;
+        },
         // The database only lets moderators do these (supabase/schema.sql, step 3a).
         async approve(kind, id) {
           const { error } = await sharedClient().from(SHARED_TABLES[kind]).update({ status: "approved" }).eq("id", id);
@@ -5339,6 +5354,16 @@
       let sharedNotice = "";
       let nextReportFormId = 0;
 
+      const BLOCKED_MESSAGE = "A moderator has blocked this account, so it can still read the shared community but can't post, reply or report.";
+
+      // Asked fresh each time, so someone blocked while the page is open finds out on their next try.
+      // If the question itself fails, carry on: the database still refuses blocked accounts.
+      async function showIfBlocked(status) {
+        const blocked = await sharedStore.isBlocked().catch(() => false);
+        if (blocked) showFormProblem(status, BLOCKED_MESSAGE);
+        return blocked;
+      }
+
       // A Report button that opens a short form with reasons and an optional note.
       function reportControls(kind, entry) {
         const formId = nextReportFormId++;
@@ -5378,6 +5403,10 @@
           }
           const sendButton = form.querySelector("button[type='submit']");
           sendButton.disabled = true;
+          if (await showIfBlocked(status)) {
+            sendButton.disabled = false;
+            return;
+          }
           try {
             await sharedStore.report(kind, entry.id, reason, form.querySelector("textarea").value.trim());
             sharedNotice = "✓ Thanks for reporting. A moderator will review it.";
@@ -5486,6 +5515,10 @@
           }
           submitButton.disabled = true;
           status.textContent = withKind ? "Sharing…" : "Replying…";
+          if (await showIfBlocked(status)) {
+            submitButton.disabled = false;
+            return;
+          }
           let photoPath = null;
           try {
             let photo;
@@ -5550,7 +5583,7 @@
         return waiting.sort((a, b) => a.entry.created_at.localeCompare(b.entry.created_at));
       }
 
-      function reviewItemElement({ kind, entry, post }) {
+      function reviewItemElement({ kind, entry, post }, user) {
         const item = document.createElement("article");
         item.className = "community-post review-item";
         if (kind === "reply") {
@@ -5607,6 +5640,21 @@
           sharedButton(reported ? "✓ Keep (it's fine)" : "✓ Approve", "primary review-approve", decide(true)),
           sharedButton(reported ? "✕ Take down and delete" : "✕ Reject and delete", "secondary review-reject", decide(false)),
         );
+        // Moderators can't block themselves (the database refuses it too).
+        if (entry.author_id !== user.id) {
+          const blockButton = sharedButton("🚫 Block this account", "secondary review-block", async () => {
+            blockButton.disabled = true;
+            status.classList.remove("error");
+            try {
+              await sharedStore.blockAccount(entry.author_id);
+              status.textContent = "✓ Blocked. This account can still read the shared community, but can't post, reply or report.";
+            } catch {
+              blockButton.disabled = false;
+              showFormProblem(status, "That didn't block the account. Check your connection and try again.");
+            }
+          });
+          actions.append(blockButton);
+        }
         item.append(actions, status);
         return item;
       }
@@ -5827,7 +5875,7 @@
               textElement("h4", "🛡 Review posts"),
               textElement("p", "Approve posts and replies that follow the community guidelines. Rejecting deletes it, with its photo, for good.", "hint"),
               ...(waiting.length
-                ? waiting.map(reviewItemElement)
+                ? waiting.map((waitingItem) => reviewItemElement(waitingItem, user))
                 : [textElement("p", "✓ Nothing waiting for review.", "hint")]),
             );
             return;
