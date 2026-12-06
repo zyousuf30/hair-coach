@@ -5242,9 +5242,19 @@
           return data === true;
         },
         // Only moderators can block. 23505 means the account was already blocked, which is fine.
-        async blockAccount(userId) {
-          const { error } = await sharedClient().from("blocked_accounts").insert({ user_id: userId });
+        async blockAccount(userId, nickname) {
+          const { error } = await sharedClient().from("blocked_accounts").insert({ user_id: userId, nickname: (nickname || "").slice(0, 30) });
           if (error && error.code !== "23505") throw error;
+        },
+        // Only moderators can see the list or unblock (the database gives everyone else nothing).
+        async listBlocked() {
+          const { data, error } = await sharedClient().from("blocked_accounts").select("user_id, nickname, blocked_at").order("blocked_at", { ascending: false });
+          if (error) throw error;
+          return data;
+        },
+        async unblockAccount(userId) {
+          const { error } = await sharedClient().from("blocked_accounts").delete().eq("user_id", userId);
+          if (error) throw error;
         },
         // The database only lets moderators do these (supabase/schema.sql, step 3a).
         async approve(kind, id) {
@@ -5646,8 +5656,9 @@
             blockButton.disabled = true;
             status.classList.remove("error");
             try {
-              await sharedStore.blockAccount(entry.author_id);
+              await sharedStore.blockAccount(entry.author_id, entry.nickname);
               status.textContent = "✓ Blocked. This account can still read the shared community, but can't post, reply or report.";
+              await showBlockedAccounts();
             } catch {
               blockButton.disabled = false;
               showFormProblem(status, "That didn't block the account. Check your connection and try again.");
@@ -5657,6 +5668,50 @@
         }
         item.append(actions, status);
         return item;
+      }
+
+      // The blocked accounts list at the bottom of the review page, each with an Unblock button.
+      // Unblocking asks nothing first: blocking again undoes it.
+      async function showBlockedAccounts() {
+        const box = document.getElementById("blocked-accounts");
+        if (!box) return;
+        const heading = textElement("h4", "🚫 Blocked accounts");
+        let blocked;
+        try {
+          blocked = await sharedStore.listBlocked();
+        } catch {
+          box.replaceChildren(heading, textElement("p", "Blocked accounts didn't load. Check your connection and try again.", "hint error"));
+          return;
+        }
+        if (!blocked.length) {
+          box.replaceChildren(heading, textElement("p", "No blocked accounts.", "hint"));
+          return;
+        }
+        box.replaceChildren(
+          heading,
+          textElement("p", "Blocked accounts can read the shared community, but can't post, reply or report.", "hint"),
+          ...blocked.map((account) => {
+            const row = document.createElement("div");
+            row.className = "blocked-account";
+            const when = new Date(account.blocked_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+            row.append(textElement("p", `${account.nickname || "An account with no nickname"} · blocked ${when}`));
+            const status = textElement("p", "", "hint");
+            status.setAttribute("role", "status");
+            const unblockButton = sharedButton("Unblock", "secondary unblock-button", async () => {
+              unblockButton.disabled = true;
+              status.classList.remove("error");
+              try {
+                await sharedStore.unblockAccount(account.user_id);
+                status.textContent = "✓ Unblocked. This account can post, reply and report again.";
+              } catch {
+                unblockButton.disabled = false;
+                showFormProblem(status, "That didn't unblock the account. Check your connection and try again.");
+              }
+            });
+            row.append(unblockButton, status);
+            return row;
+          }),
+        );
       }
 
       // Deleting can't be undone, so a pop-up says what would be deleted and asks first.
@@ -5877,7 +5932,9 @@
               ...(waiting.length
                 ? waiting.map((waitingItem) => reviewItemElement(waitingItem, user))
                 : [textElement("p", "✓ Nothing waiting for review.", "hint")]),
+              Object.assign(document.createElement("div"), { id: "blocked-accounts" }),
             );
+            await showBlockedAccounts();
             return;
           }
           const postForm = sharedForm({
